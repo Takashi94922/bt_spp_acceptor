@@ -139,8 +139,8 @@ loop_stats_t Ble_comm::loop_stats = {0, 0, 0};
 volatile uint16_t Ble_comm::mtu = 23;
 
 notify_target_t Ble_comm::notify_targets[8] = {
-    {0, 0, (uint8_t *)sensor_value, sizeof(float)*9, "A"}, // 加速度・ジャイロ・地磁気（Motion_control::sensor_telem）
-    {0, 0, (uint8_t *)PRY_value, sizeof(float)*3, "B"},
+    {0, 0, (uint8_t *)sensor_value, sizeof(float)*9, "A"}, // 加速度・ジャイロ・地磁気（Motion_control::sensor_telem、IMU座標）
+    {0, 0, (uint8_t *)PRY_value, sizeof(float)*3, "B"},    // ピッチ・ロール・ヨー（機体座標）
     {0, 0, (uint8_t *)controlU, sizeof(float)*5, "C"},
     {0, 0, (uint8_t *)controlGain, sizeof(float)*5*6, "D"},
     {0, 0, (uint8_t *)nullptr, 0, "E"},

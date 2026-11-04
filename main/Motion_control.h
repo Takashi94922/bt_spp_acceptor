@@ -101,11 +101,16 @@ public:
 	static constexpr float gyro_still_std = 1.0f * deg2rad; // これ以上ばらつくと「動いていた」とみなす[rad/s]
 	dspm::Mat q = dspm::Mat(4, 1);     // IMU座標の姿勢クォータニオン（BLEで送る）
 	dspm::Mat u = dspm::Mat(5, 1);     // 制御出力 u0=推力（未使用）, u1～u4=サーボ[%]
+	// ---- 座標 ----
+	// IMU座標: LSM9DS1 の軸（加速度・ジャイロは符号を直して右手系にしたもの）
+	// 機体座標: 右手系で z が上（立てたとき重力は IMU y = 機体 z に出る）。取り付けは MadgwickAHRS.h の q_mount
+	//   機体 x = IMU z（ロールの軸、台の軸）、機体 y = IMU x（ピッチの軸）、機体 z = IMU y（ヨーの軸、上）
+	// BLE で送る値: sensor_telem と q は IMU座標、PRY_value は機体座標
 	// IMU座標のセンサ値（符号変換・バイアス補正の後）
 	dspm::Mat a_imu = dspm::Mat(3, 1); // 加速度[m/s^2]
 	dspm::Mat g_imu = dspm::Mat(3, 1); // 角速度[rad/s]
 	dspm::Mat m_imu = dspm::Mat(3, 1); // 地磁気[gauss]
-	//単位はrad
+	// 機体座標の姿勢角[rad]（pitch = 機体 y まわり、roll = 機体 x まわり、yaw = 機体 z まわりの符号反転）。BLE（PRY_Telem）で送る
 	float PRY_value[3] = {0};
 	float PRY_offset[3] = {0};  // 初期角度オフセット
 	float PRY_rate[3] = {0};    // PRY_value の変化率[rad/s]（ジャイロから計算、LPFなし）。PIDのD項に使う
