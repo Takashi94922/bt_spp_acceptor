@@ -63,9 +63,9 @@ public:
 		KPID = dspm::Mat(KPIDsrc, 5, 3);
 
 		// PID制御用のインスタンス
-		//吸い込み力と釣り合わせるためpitchだけちょっと後ろに傾ける
 		//{Kp, Ki, Kd, dt_cont, integral, target}
-		pitch_pid = {7.2f, 0.0f, 0.54f, 0.0f, 0.0f, -0.1f};
+		// 目標の初期値は 0（モニターの目標姿勢の初期値と合わせる。モニターは値を変えたときだけ送る）
+		pitch_pid = {7.2f, 0.0f, 0.54f, 0.0f, 0.0f, 0.0f};
 		roll_pid = {9.60f, 0.0f, 2.0f, 0.0f, 0.0f, 0.0f};
 		yaw_pid = {.0f, .0f, 0.00f, 0.0f, 0.0f, 0.0f};
 	}
