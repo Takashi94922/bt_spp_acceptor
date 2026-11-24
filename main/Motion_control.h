@@ -27,8 +27,8 @@ struct PID {
 //   s = (t_ref − t_zero) / (T − t_zero)
 // を掛ける。設定したゲインは t_ref でのゲインになる。t_ref 以下では s = 1（離陸前などに上げない）
 struct GainSchedule {
-	uint8_t axis_mask = 0;  // bit0: pitch, bit1: roll, bit2: yaw。0なら切り替えない
-	float t_ref = 30.0f;    // 基準のスロットル [%]
+	uint8_t axis_mask = 3;  // bit0: pitch, bit1: roll, bit2: yaw。0なら切り替えない。初期値はピッチとロール
+	float t_ref = 45.0f;    // 基準のスロットル [%]。ゲインの初期値を決めたスロットル
 	float t_zero = 7.1f;    // b が0になるスロットル [%]（直線の当てはめ）
 	static constexpr float scale_min = 0.2f; // 倍率の下限
 	float scale(float throttle) const;
@@ -65,8 +65,10 @@ public:
 		// PID制御用のインスタンス
 		//{Kp, Ki, Kd, dt_cont, integral, target}
 		// 目標の初期値は 0（モニターの目標姿勢の初期値と合わせる。モニターは値を変えたときだけ送る）
-		pitch_pid = {7.2f, 0.0f, 0.54f, 0.0f, 0.0f, 0.0f};
-		roll_pid = {9.60f, 0.0f, 2.0f, 0.0f, 0.0f, 0.0f};
+		// ゲインの初期値は新しいファンガード・45% の台の試験で決めた値（2026-11-24、ピッチ X2・X3、ロール W5〜W7）
+		// ヨーは D の符号を確かめるまで 0
+		pitch_pid = {41.0f, 33.0f, 10.0f, 0.0f, 0.0f, 0.0f};
+		roll_pid = {75.0f, 60.0f, 18.0f, 0.0f, 0.0f, 0.0f};
 		yaw_pid = {.0f, .0f, 0.00f, 0.0f, 0.0f, 0.0f};
 	}
 
