@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <inttypes.h>
 #include "nvs_flash.h"
+#include "nvs.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -60,6 +61,8 @@
                                       // 目標角のステップ付き: [23, 秒 u8, 軸 u8, 振幅[°] i8, 開始[0.1s] u8, 終了[0.1s] u8]
 #define CMD_LOG_RESEND         24     // 記録の送り直し [24, 先頭のサンプル番号 u16, 個数 u16]。個数0ならヘッダから全部
 #define CMD_GAIN_SCHED         25     // スロットルによるゲインの切り替え [25, 軸 u8（bit0 pitch, bit1 roll, bit2 yaw）, 基準スロットル[%] float, b が0のスロットル[%] float]
+#define CMD_ANGLE_CALIB        26     // 角度の校正 [26, 0:水平に置いた姿勢を 0° にする 1:0 に戻す 2:読む]。
+                                      // 結果は同じ番号で Command の通知に返す [26, status, ずれ pitch・roll（float, deg）]
 
 // 記録（flight_log.h）の設定
 #define LOG_MAX_SECONDS        10     // 1回の記録の上限[s]（メモリが足りなければもっと短くなる）
@@ -89,6 +92,25 @@ enum GyroCalibStatus : uint8_t {
     GYRO_CALIB_MOVING = 1,    // 静止していなかった（最後の測定結果を使った）
     GYRO_CALIB_REJECTED = 2,  // スロットルが0でないので実行しなかった
 };
+
+// 角度の校正の要求（CMD_ANGLE_CALIB の 2 バイト目）と結果
+enum AngleCalibRequest : int8_t {
+    ANGLE_REQ_NONE = -1,
+    ANGLE_REQ_MEASURE = 0,    // 今の姿勢を 0° にする（水平な台に置いて実行）
+    ANGLE_REQ_CLEAR = 1,      // ずれを 0 に戻す
+    ANGLE_REQ_READ = 2,       // 今のずれを返すだけ
+};
+enum AngleCalibStatus : uint8_t {
+    ANGLE_CALIB_OK = 0,          // 測って保存した
+    ANGLE_CALIB_MOVING = 1,      // 測っている間に動いた（ずれは変えていない）
+    ANGLE_CALIB_REJECTED = 2,    // スロットルが0でないので実行しなかった（途中で上がったときも）
+    ANGLE_CALIB_CURRENT = 3,     // 今のずれ（読む・0 に戻すの応答）
+    ANGLE_CALIB_SAVE_FAILED = 4, // ずれは変えたが NVS に保存できなかった（電源を切ると戻る）
+};
+#define ANGLE_CALIB_SAMPLES   500                   // 測る長さ（IMU周期 2 ms × 500 = 1 s）
+#define ANGLE_CALIB_STILL_RAD (0.5f * 0.0174533f)   // 測る間の角度の幅がこれを超えたら「動いた」
+#define NVS_NAMESPACE         "drone"
+#define NVS_KEY_ANGLE_OFFSET  "angle_ofs"           // float 2 個（pitch, roll）[rad]
 
 #define TAG "DRONE"
 
@@ -181,6 +203,113 @@ static void send_gyro_calib_result(uint8_t status)
         memcpy(&msg[2 + sizeof(float) * i], &b, sizeof(float));
     }
     bl_comm.sendMsg(msg, sizeof(msg));
+}
+
+// ---- 角度の校正 ----
+// 水平な台に置いた姿勢のピッチ・ロールを 0° にする（IMU の取り付けの傾きを引く）。ずれは motion.PRY_offset に入れ、
+// NVS に保存して起動時に読み込む。測るのは制御タスク（PRY_value を書くのは制御タスクだけ）。コマンドでは要求を立てるだけ
+static volatile int8_t angle_calib_request = ANGLE_REQ_NONE;
+static uint16_t angle_calib_left = 0;  // 測る残りのサンプル数（0 なら測っていない）
+static float angle_sum[2], angle_min[2], angle_max[2];
+
+static void send_angle_calib_result(uint8_t status)
+{
+    if (!bl_comm.isClientConnecting()) return;
+    // [CMD_ANGLE_CALIB, status, ずれ pitch・roll (float, deg)]
+    char msg[2 + sizeof(float) * 2];
+    msg[0] = CMD_ANGLE_CALIB;
+    msg[1] = status;
+    for (int i = 0; i < 2; i++) {
+        float d = motion.PRY_offset[i] * Motion_control::rad2deg;
+        memcpy(&msg[2 + sizeof(float) * i], &d, sizeof(float));
+    }
+    bl_comm.sendMsg(msg, sizeof(msg));
+}
+
+static bool save_angle_offset()
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return false;
+    float v[2] = {motion.PRY_offset[0], motion.PRY_offset[1]};
+    esp_err_t err = nvs_set_blob(h, NVS_KEY_ANGLE_OFFSET, v, sizeof(v));
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) ESP_LOGW(TAG, "angle offset save failed: %s", esp_err_to_name(err));
+    return err == ESP_OK;
+}
+
+static void load_angle_offset()
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return; // まだ保存していない
+    float v[2];
+    size_t len = sizeof(v);
+    if (nvs_get_blob(h, NVS_KEY_ANGLE_OFFSET, v, &len) == ESP_OK && len == sizeof(v)) {
+        motion.PRY_offset[0] = v[0];
+        motion.PRY_offset[1] = v[1];
+        ESP_LOGI(TAG, "angle offset: pitch %.2f deg, roll %.2f deg",
+                 v[0] * Motion_control::rad2deg, v[1] * Motion_control::rad2deg);
+    }
+    nvs_close(h);
+}
+
+// 制御タスクで毎周期（motion.update の後）呼ぶ。NVS に書いたら true（時間がかかるので取りこぼしを数えない）
+static bool process_angle_calib()
+{
+    bool saved = false;
+    int8_t req = angle_calib_request;
+    if (req != ANGLE_REQ_NONE) {
+        angle_calib_request = ANGLE_REQ_NONE;
+        if (req == ANGLE_REQ_MEASURE) {
+            if (Thrust->getPercent() > 0.0f) {
+                send_angle_calib_result(ANGLE_CALIB_REJECTED);
+            } else {
+                angle_calib_left = ANGLE_CALIB_SAMPLES;
+                for (int i = 0; i < 2; i++) {
+                    angle_sum[i] = 0.0f;
+                    angle_min[i] = 1e9f;
+                    angle_max[i] = -1e9f;
+                }
+            }
+        } else if (req == ANGLE_REQ_CLEAR && Thrust->getPercent() > 0.0f) {
+            send_angle_calib_result(ANGLE_CALIB_REJECTED); // 飛んでいる間に 0° を変えない
+        } else if (req == ANGLE_REQ_CLEAR) {
+            angle_calib_left = 0;
+            motion.PRY_offset[0] = motion.PRY_offset[1] = 0.0f;
+            saved = true;
+            send_angle_calib_result(save_angle_offset() ? ANGLE_CALIB_CURRENT : ANGLE_CALIB_SAVE_FAILED);
+        } else {
+            send_angle_calib_result(ANGLE_CALIB_CURRENT);
+        }
+    }
+
+    if (angle_calib_left > 0) {
+        if (Thrust->getPercent() > 0.0f) {
+            angle_calib_left = 0;
+            send_angle_calib_result(ANGLE_CALIB_REJECTED);
+            return saved;
+        }
+        for (int i = 0; i < 2; i++) {
+            float raw = motion.PRY_value[i] + motion.PRY_offset[i]; // ずれを引く前の角度
+            angle_sum[i] += raw;
+            if (raw < angle_min[i]) angle_min[i] = raw;
+            if (raw > angle_max[i]) angle_max[i] = raw;
+        }
+        if (--angle_calib_left == 0) {
+            bool still = true;
+            for (int i = 0; i < 2; i++) {
+                if (angle_max[i] - angle_min[i] > ANGLE_CALIB_STILL_RAD) still = false;
+            }
+            if (!still) {
+                send_angle_calib_result(ANGLE_CALIB_MOVING);
+            } else {
+                for (int i = 0; i < 2; i++) motion.PRY_offset[i] = angle_sum[i] / ANGLE_CALIB_SAMPLES;
+                saved = true;
+                send_angle_calib_result(save_angle_offset() ? ANGLE_CALIB_OK : ANGLE_CALIB_SAVE_FAILED);
+            }
+        }
+    }
+    return saved;
 }
 
 // ---- モニターへの状態の返送・ゲインの読み戻し ----
@@ -411,6 +540,7 @@ static void control_task(void* arg)
     // I2Cとgptimerの割り込みをこのタスクのコアに確保するため、初期化はタスク内で行う
     sensor_controller_init(1e6f / CONTROL_BASE_PERIOD_US, 1e6f / (CONTROL_BASE_PERIOD_US * CONTROL_U_DIV));
     start_control_timer(xTaskGetCurrentTaskHandle());
+    load_angle_offset();
 
     uint32_t u_count = 0;
     for(;;){
@@ -436,6 +566,12 @@ static void control_task(void* arg)
         motion.setThrottle(Thrust->getPercent());
         motion.update();
         motion.updateSensorTelem();
+        if (process_angle_calib()) {
+            // NVS への書き込みで溜まった周期は取りこぼし・処理時間として数えない（スロットル0のときだけ）
+            ulTaskNotifyTake(pdTRUE, 0);
+            u_count = 0;
+            continue;
+        }
         if (++u_count >= CONTROL_U_DIV) {
             u_count = 0;
             apply_control();
@@ -557,7 +693,11 @@ static void command_cb(uint8_t *msg, uint16_t msglen){
                 gyro_calib_requested = true;
             }
             break;
-        default: {   
+        // 角度の校正（測る・0 に戻すはスロットル0のときだけ。制御タスクで確かめる）
+        case CMD_ANGLE_CALIB:
+            if (msg[1] <= ANGLE_REQ_READ) angle_calib_request = (int8_t)msg[1];
+            break;
+        default: {
             ESP_LOGI(TAG, "Unknown command.");
             if (bl_comm.isClientConnecting()) {
                 bl_comm.sendMsg("Unknown command.", sizeof("Unknown command.") - 1);
