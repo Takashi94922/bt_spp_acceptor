@@ -763,10 +763,12 @@ static void pwm_init(){
     Thrust->begin();
     Thrust->setPWM(0);
 
+    // 最後の引数は中立 [%]: 指令 50% のときに出す位置。舵がまっすぐになる値を入れる（スライダーでも制御でも効く）。
+    // 2026-12-06 にモニターのスライダーで舵を目で合わせた 3 回の平均（S2 46/44/46、S3 57/54/56、S4 48/50/50。ばらつき 2〜3% はギアの遊び）
     init_servo(&Servo1, GPIO_NUM_4, operServo, 900, 2100, 50.0f);
-    init_servo(&Servo2, GPIO_NUM_16, operServo, 900, 2100, 50.0f);
-    init_servo(&Servo3, GPIO_NUM_22, operServo2, 900, 2100, 50.0f);
-    init_servo(&Servo4, GPIO_NUM_17, operServo2, 900, 2100, 50.0f);
+    init_servo(&Servo2, GPIO_NUM_16, operServo, 900, 2100, 45.3f);
+    init_servo(&Servo3, GPIO_NUM_22, operServo2, 900, 2100, 55.7f);
+    init_servo(&Servo4, GPIO_NUM_17, operServo2, 900, 2100, 49.3f);
 
     if(Thrust == NULL || Servo1 == NULL || Servo2 == NULL || Servo3 == NULL || Servo4 == NULL) {
         ESP_LOGE(TAG, "Motor or Servo creation failed");
