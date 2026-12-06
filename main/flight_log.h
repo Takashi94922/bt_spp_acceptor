@@ -16,12 +16,14 @@ struct FlightLogSample {
     int16_t rate[3];    // 角速度 pitch roll yaw [1e-3 rad/s]
     int16_t pid[3][3];  // PIDの各項。軸（pitch roll yaw）ごとに P I D [0.01%]
     int16_t servo[4];   // サーボ出力 u1～u4 [0.01%]
+    int16_t accel[3];   // 加速度 機体座標 x y z（重力を含む、バイアス補正なし）[0.01 m/s^2]（版3から）
 };
-static_assert(sizeof(FlightLogSample) == 46, "FlightLogSample size");
+static_assert(sizeof(FlightLogSample) == 52, "FlightLogSample size");
 
 constexpr float FLIGHT_LOG_SCALE_PERCENT = 100.0f;
 constexpr float FLIGHT_LOG_SCALE_ANGLE   = 10000.0f;
 constexpr float FLIGHT_LOG_SCALE_RATE    = 1000.0f;
+constexpr float FLIGHT_LOG_SCALE_ACCEL   = 100.0f;
 
 // Log_Telem の通知の種類（先頭1バイト）
 enum FlightLogPacket : uint8_t {
@@ -30,7 +32,7 @@ enum FlightLogPacket : uint8_t {
     FLIGHT_LOG_PKT_DATA   = 1, // [1, サンプル数 n u8, 先頭のサンプル番号 u16, サンプル×n]
     FLIGHT_LOG_PKT_END    = 2, // [2, サンプル数 u16]
 };
-constexpr uint8_t FLIGHT_LOG_VERSION = 2;
+constexpr uint8_t FLIGHT_LOG_VERSION = 3; // 3: サンプルに加速度を追加（52 バイト）
 
 // 記録開始時の条件（ヘッダで送る）
 struct FlightLogInfo {

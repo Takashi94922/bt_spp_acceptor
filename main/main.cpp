@@ -71,7 +71,7 @@
 // BLEコントローラの送信バッファがこれより少ないときは記録を送らない。
 // 送りすぎると状態の通知やコマンドへの応答が後ろに並んで遅れ、モニターのハートビートが途切れて緊急動作に入る
 #define LOG_RESERVED_PACKETS   4
-#define LOG_PACKET_MAX         (4 + 46 * 5) // 1パケットの上限[byte]。MTUが大きくてもサンプル5個まで
+#define LOG_PACKET_MAX         (4 + sizeof(FlightLogSample) * 5) // 1パケットの上限[byte]。MTUが大きくてもサンプル5個まで
 
 // CMD_STATUS の flags
 #define STATUS_FLAG_FAILSAFE    (1 << 0) // 緊急動作中（BLE切断・ハートビート途絶）
@@ -377,6 +377,10 @@ static void record_flight_log()
     for (int i = 0; i < 4; i++) {
         s.servo[i] = to_fixed(motion.u(i + 1, 0), FLIGHT_LOG_SCALE_PERCENT);
     }
+    // 加速度は機体座標で記録する（機体 x = IMU z、機体 y = IMU x、機体 z = IMU y）
+    s.accel[0] = to_fixed(motion.a_imu(2, 0), FLIGHT_LOG_SCALE_ACCEL);
+    s.accel[1] = to_fixed(motion.a_imu(0, 0), FLIGHT_LOG_SCALE_ACCEL);
+    s.accel[2] = to_fixed(motion.a_imu(1, 0), FLIGHT_LOG_SCALE_ACCEL);
     flight_log.record(s);
 }
 
