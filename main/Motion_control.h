@@ -87,9 +87,13 @@ public:
 	// モーターの磁場で地磁気が大きく乱れる（10%で地磁気そのものより大きい）ので、
 	// モーターが回っている間と止めた直後は地磁気を使わず、加速度とジャイロの6軸で推定する
 	static constexpr float mag_resume_time = 1.0f; // [s] モーターが止まってからこの時間たったら地磁気を使う
+	// 地磁気を姿勢推定に使うか。false なら常に6軸（地磁気は読んでテレメトリで送るだけ）。
+	// 2026-12-06: 止めて置いたままでも、地磁気を使うとロールが約6°ずれ、ヨーが約0.8°/s流れた（加速度では水平、20261206_133610）。
+	// ヨーは角度を使わない（D項だけ）ので、地磁気は使わない
+	static constexpr bool use_mag = false;
 	bool motor_running = false;    // 制御タスクが毎周期 setMotorRunning で設定する
 	uint32_t mag_resume_count = 0;
-	bool mag_in_use = true;        // 直近の推定で地磁気を使ったか（状態の返送用）
+	bool mag_in_use = use_mag;     // 直近の推定で地磁気を使ったか（状態の返送用）
 
 	float g_bias[3] = {0};   // ジャイロのバイアス[rad/s]（IMU座標、符号反転後）
 

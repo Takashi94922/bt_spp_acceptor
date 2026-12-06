@@ -74,7 +74,7 @@ void Motion_control::update(){
 	} else if (mag_resume_count > 0) {
 		mag_resume_count--;
 	}
-	mag_in_use = (mag_resume_count == 0);
+	mag_in_use = use_mag && (mag_resume_count == 0);
 
 	//IMU座標系で姿勢を計算	
 	if (mag_in_use) {
