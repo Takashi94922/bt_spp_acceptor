@@ -25,6 +25,7 @@ void Motion_control::begin(float sampleFreq, float Control_freq, i2c_master_bus_
 	mag_count = 0;
 
 	madgwick.begin(sampleFreq);
+	accel_lpf_alpha = 1.0f - expf(-2.0f * (float)M_PI * accel_lpf_hz * dt_imu);
 
 	// 静止中にジャイロのバイアスを測ってから姿勢推定を始める
 	calibrateGyro();
@@ -34,6 +35,7 @@ bool Motion_control::calibrateGyro(){
 	bool still = calibrateGyroBias(gyro_calib_samples);
 	madgwick.setBeta(beta_init);
 	beta_init_count = (uint32_t)(beta_init_time / dt_imu);
+	a_lpf_ready = false;
 	return still;
 }
 
@@ -76,14 +78,20 @@ void Motion_control::update(){
 	}
 	mag_in_use = use_mag && (mag_resume_count == 0);
 
+	for (int i = 0; i < 3; i++) {
+		if (a_lpf_ready) a_lpf[i] += accel_lpf_alpha * (a_imu(i, 0) - a_lpf[i]);
+		else a_lpf[i] = a_imu(i, 0);
+	}
+	a_lpf_ready = true;
+
 	//IMU座標系で姿勢を計算	
 	if (mag_in_use) {
 		madgwick.update(g_imu(0, 0), g_imu(1, 0), g_imu(2, 0),
-					a_imu(0, 0), a_imu(1, 0), a_imu(2, 0),
+					a_lpf[0], a_lpf[1], a_lpf[2],
 					m_imu(0, 0), m_imu(1, 0), m_imu(2, 0));
 	} else {
 		madgwick.updateIMU(g_imu(0, 0), g_imu(1, 0), g_imu(2, 0),
-					a_imu(0, 0), a_imu(1, 0), a_imu(2, 0));
+					a_lpf[0], a_lpf[1], a_lpf[2]);
 	}
 	if (beta_init_count > 0 && --beta_init_count == 0) {
 		madgwick.setBeta(beta_run);

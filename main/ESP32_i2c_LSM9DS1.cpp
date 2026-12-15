@@ -96,7 +96,9 @@ void LSM9DS1::init()
 	// -1 = bandwidth determined by sample rate
 	// 0 = 408 Hz   2 = 105 Hz
 	// 1 = 211 Hz   3 = 50 Hz
-	settings.accel.bandwidth = -1;
+	// 50 Hz: 読み取りは 500 Hz なので、250 Hz を超えるプロペラの振動が折り返して低い周波数に化けるのを減らす。
+	// 加速度は姿勢推定の遅い補正（2 Hz 以下）と記録にしか使わないので、50 Hz でも足りる（2026-12-06）
+	settings.accel.bandwidth = 3;
 	settings.accel.highResEnable = false;
 	// accelHighResBandwidth can be any value between 0-3
 	// LP cutoff is set to a factor of sample rate

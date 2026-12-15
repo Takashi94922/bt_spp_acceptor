@@ -103,6 +103,14 @@ public:
 	static constexpr float beta_init_time = 1.0f; // [s]
 	uint32_t beta_init_count = 0;
 
+	// Madgwick に入れる加速度の1次ローパス。飛行中は振動（std 4〜9 m/s²、ほとんど 40 Hz 以上）が大きく、
+	// Madgwick は毎回加速度を正規化して一定の速さで補正するため、平均の向きに落ち着かない（ロールで 3〜7° ずれた）。
+	// オフラインの再計算で 2 Hz にすると 0.5〜2.4° に減った（2026-12-06）。a_imu（記録・テレメトリ）はローパス前のまま
+	static constexpr float accel_lpf_hz = 2.0f;
+	float accel_lpf_alpha = 1.0f;
+	float a_lpf[3] = {0};
+	bool a_lpf_ready = false;   // false なら次の値でローパスの状態を初期化する
+
 	// 起動時のジャイロバイアス測定
 	static constexpr uint16_t gyro_calib_samples = 500;
 	static constexpr float gyro_still_std = 1.0f * deg2rad; // これ以上ばらつくと「動いていた」とみなす[rad/s]
