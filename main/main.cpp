@@ -63,6 +63,7 @@
 #define CMD_GAIN_SCHED         25     // スロットルによるゲインの切り替え [25, 軸 u8（bit0 pitch, bit1 roll, bit2 yaw）, 基準スロットル[%] float, b が0のスロットル[%] float]
 #define CMD_ANGLE_CALIB        26     // 角度の校正 [26, 0:水平に置いた姿勢を 0° にする 1:0 に戻す 2:読む]。
                                       // 結果は同じ番号で Command の通知に返す [26, status, ずれ pitch・roll（float, deg）]
+#define CMD_GYRO_COMP          27     // ローターのジャイロ効果の打ち消し [27, h float [N m s]]。0〜0.06 だけ受け付ける。0 で切る
 
 // 記録（flight_log.h）の設定
 #define LOG_MAX_SECONDS        10     // 1回の記録の上限[s]（メモリが足りなければもっと短くなる）
@@ -85,6 +86,7 @@
 #define GAIN_KIND_PID           0
 #define GAIN_KIND_KC_ROW0       1
 #define GAIN_KIND_SCHED         6     // [21, 6, 軸 u8, 基準スロットル float, b が0のスロットル float]
+#define GAIN_KIND_GYRO          7     // [21, 7, ジャイロ効果の打ち消し h float]
 
 // ジャイロ校正の結果（Command の通知で返す）
 enum GyroCalibStatus : uint8_t {
@@ -400,6 +402,7 @@ static void service_flight_log()
         info.sched_mask = sched.axis_mask;
         info.sched_t_ref = sched.t_ref;
         info.sched_t_zero = sched.t_zero;
+        info.gyro_h = motion.getGyroComp();
         uint32_t samples = (uint32_t)sec * 1000000u / info.period_us;
         // 前のステップが終わっていなければ、新しいステップは付けない（目標を戻す前に base を上書きしないように）
         bool use_step = log_step_req_deg != 0 && log_step_req_axis < 3 && !log_step_active;
@@ -466,8 +469,14 @@ static void send_status()
 // [CMD_GAIN_READ, GAIN_KIND_PID, pitch/roll/yaw の Kp Ki Kd]（float 9個）
 // [CMD_GAIN_READ, GAIN_KIND_KC_ROW0 + 行, KCの1行]（float 6個）を5行分
 // [CMD_GAIN_READ, GAIN_KIND_SCHED, 軸 u8, 基準スロットル float, b が0のスロットル float]
+// [CMD_GAIN_READ, GAIN_KIND_GYRO, h float]（最初に送る）
 static void send_gains()
 {
+    float gyro_h = motion.getGyroComp();
+    char gyro_msg[2 + sizeof(float)] = {CMD_GAIN_READ, GAIN_KIND_GYRO};
+    memcpy(&gyro_msg[2], &gyro_h, sizeof(float));
+    bl_comm.sendMsg(gyro_msg, sizeof(gyro_msg));
+
     GainSchedule sched = motion.getGainSchedule();
     char sched_msg[3 + sizeof(float) * 2];
     sched_msg[0] = CMD_GAIN_READ;
@@ -681,6 +690,14 @@ static void command_cb(uint8_t *msg, uint16_t msglen){
                 } else {
                     ESP_LOGW(TAG, "gain schedule rejected: t_ref %.1f, t_zero %.1f", t_ref, t_zero);
                 }
+                gain_read_requested = true; // 結果をモニターに読み戻してもらう
+            }
+            break;
+        // ジャイロ効果の打ち消しの強さ
+        case CMD_GYRO_COMP:
+            if (msglen >= 1 + sizeof(float)) {
+                float h = read_float(&msg[1]);
+                if (!motion.setGyroComp(h)) ESP_LOGW(TAG, "gyro compensation rejected: h %.4f", h);
                 gain_read_requested = true; // 結果をモニターに読み戻してもらう
             }
             break;

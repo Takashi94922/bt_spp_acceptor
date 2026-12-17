@@ -33,6 +33,26 @@ struct GainSchedule {
 	static constexpr float scale_min = 0.2f; // 倍率の下限
 	float scale(float throttle) const;
 };
+
+// ローターのジャイロ効果の打ち消し。ローターの角運動量 h（上向きが +、上から見て反時計回り）があると、
+//   ロールの角加速度に −(h/Jx)·q、ピッチの角加速度に +(h/Jy)·p が出る（p, q: ロール・ピッチの角速度）
+// ので、舵の効き b [rad/s^2 / %] で割って逆向きの指令を PID の出力に足す:
+//   ロール += h/(Jx·b_roll)·q、ピッチ −= h/(Jy·b_pitch)·p
+// h は実機の記録からの推定で 0.035〜0.06。強すぎると逆効果なので 0.03 から試す（2026-12-17）。0 なら何もしない
+struct GyroComp {
+	float h = 0.0f;                              // 打ち消す強さ [N m s]。保存しないので、電源を入れ直すと 0 に戻る
+	static constexpr float h_max = 0.06f;        // 受け付ける上限
+	static constexpr float out_max = 10.0f;      // 足す指令の上限 [%]
+	static constexpr float Jx = 6.015e-3f;       // ロール・ピッチの慣性 [kg m^2]（CAD）
+	static constexpr float Jy = 3.965e-3f;
+	// 舵の効き b = slope·(T − t_zero)（手持ちの記録、2026-12-06）。t_min より下のスロットルでは t_min の値を使う
+	static constexpr float slope_pitch = 0.0382f;
+	static constexpr float slope_roll = 0.0229f;
+	static constexpr float t_zero = 7.1f;
+	static constexpr float t_min = 45.0f;
+	// 足す指令 [%]。rate: ピッチ・ロールの角速度 [rad/s]、out: ピッチ・ロール
+	void calc(float throttle, const float *rate, float *out) const;
+};
 class Motion_control{
 	LSM9DS1 imu;
 	Madgwick madgwick;
@@ -135,6 +155,7 @@ public:
 	float sensor_telem[9] = {0};
 	PID pitch_pid, roll_pid, yaw_pid;
 	GainSchedule gain_sched;
+	GyroComp gyro_comp;
 	float throttle_pct = 0.0f;  // 制御タスクが毎周期 setThrottle で設定する（ゲインの切り替え用）
 	uint8_t ControlMethod = 0; // 0: None, 1: KC, 2: PID
 	uint8_t prev_method = 0;   // モードが変わったらPIDの内部状態をリセットする
@@ -167,4 +188,6 @@ public:
 	void setThrottle(float pct) { throttle_pct = pct; }
 	void setGainSchedule(uint8_t axis_mask, float t_ref, float t_zero);
 	GainSchedule getGainSchedule();
+	bool setGyroComp(float h); // 範囲外なら変えずに false
+	float getGyroComp();
 };

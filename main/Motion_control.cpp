@@ -163,6 +163,12 @@ void Motion_control::calcU(){
 		xsrc[0] = pitch_pid.calculatePID(PRY_value[0], PRY_rate[0]);
 		xsrc[1] = roll_pid.calculatePID(PRY_value[1], PRY_rate[1]);
 		xsrc[2] = yaw_pid.calculatePID(PRY_value[2], PRY_rate[2]);
+		if (motor_running) {
+			float comp[2];
+			gyro_comp.calc(throttle_pct, PRY_rate, comp);
+			xsrc[0] += comp[0];
+			xsrc[1] += comp[1];
+		}
 
 		// サーボは中立50%を中心に、u(1,0)～u(4,0)を0～100の範囲にクランプ
 		mat_vec_affine(u, KPID, xsrc, 1.0f, 50.0f);
@@ -302,6 +308,31 @@ void Motion_control::setGainSchedule(uint8_t axis_mask, float t_ref, float t_zer
 	gain_sched.t_ref = t_ref;
 	gain_sched.t_zero = t_zero;
 	taskEXIT_CRITICAL(&param_lock);
+}
+
+void GyroComp::calc(float throttle, const float *rate, float *out) const {
+	float t = (throttle > t_min ? throttle : t_min) - t_zero;
+	out[0] = -h / (Jy * slope_pitch * t) * rate[1]; // ピッチの指令 ← ロールの角速度
+	out[1] =  h / (Jx * slope_roll * t) * rate[0];  // ロールの指令 ← ピッチの角速度
+	for (int i = 0; i < 2; i++) {
+		if (out[i] > out_max) out[i] = out_max;
+		if (out[i] < -out_max) out[i] = -out_max;
+	}
+}
+
+bool Motion_control::setGyroComp(float h){
+	if (!(h >= 0.0f && h <= GyroComp::h_max)) return false; // NaN もここで断る
+	taskENTER_CRITICAL(&param_lock);
+	gyro_comp.h = h;
+	taskEXIT_CRITICAL(&param_lock);
+	return true;
+}
+
+float Motion_control::getGyroComp(){
+	taskENTER_CRITICAL(&param_lock);
+	float h = gyro_comp.h;
+	taskEXIT_CRITICAL(&param_lock);
+	return h;
 }
 
 GainSchedule Motion_control::getGainSchedule(){
